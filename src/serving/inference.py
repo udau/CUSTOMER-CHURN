@@ -43,16 +43,26 @@ except Exception as e:
     print(f"❌ Failed to load model from {MODEL_DIR}: {e}")
     # Fallback for local development (OPTIONAL)
     try:
-        # Try loading from local MLflow tracking
+        # Try loading from local MLflow tracking or pre-packaged serving models
         import glob
-        local_model_paths = glob.glob("./mlruns/*/*/artifacts/model")
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        search_patterns = [
+            os.path.join(project_root, "mlruns", "*", "*", "artifacts", "model"),
+            os.path.join(project_root, "src", "serving", "model", "*", "artifacts", "model"),
+            "./mlruns/*/*/artifacts/model",
+            "./src/serving/model/*/artifacts/model"
+        ]
+        local_model_paths = []
+        for pattern in search_patterns:
+            local_model_paths.extend(glob.glob(pattern))
+            
         if local_model_paths:
             latest_model = max(local_model_paths, key=os.path.getmtime)
             model = mlflow.pyfunc.load_model(latest_model)
             MODEL_DIR = latest_model
             print(f"✅ Fallback: Loaded model from {latest_model}")
         else:
-            raise Exception("No model found in local mlruns")
+            raise Exception("No model found in local mlruns or serving directory")
     except Exception as fallback_error:
         raise Exception(f"Failed to load model: {e}. Fallback failed: {fallback_error}")
 
@@ -61,9 +71,23 @@ except Exception as e:
 # This ensures the model receives features in the expected order
 try:
     feature_file = os.path.join(MODEL_DIR, "feature_columns.txt")
-    with open(feature_file) as f:
-        FEATURE_COLS = [ln.strip() for ln in f if ln.strip()]
-    print(f"✅ Loaded {len(FEATURE_COLS)} feature columns from training")
+    if not os.path.exists(feature_file):
+        feature_file = os.path.join(os.path.dirname(MODEL_DIR), "feature_columns.txt")
+    
+    if os.path.exists(feature_file):
+        with open(feature_file) as f:
+            FEATURE_COLS = [ln.strip() for ln in f if ln.strip()]
+        print(f"✅ Loaded {len(FEATURE_COLS)} feature columns from {feature_file}")
+    else:
+        import json
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        json_file = os.path.join(project_root, "artifacts", "feature_columns.json")
+        if os.path.exists(json_file):
+            with open(json_file) as f:
+                FEATURE_COLS = json.load(f)
+            print(f"✅ Loaded {len(FEATURE_COLS)} feature columns from {json_file}")
+        else:
+            raise Exception(f"Feature columns file not found in {MODEL_DIR} or artifacts directory")
 except Exception as e:
     raise Exception(f"Failed to load feature columns: {e}")
 
